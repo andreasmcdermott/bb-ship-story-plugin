@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type RefObject,
 } from "react";
 import {
   Markdown,
@@ -22,7 +23,12 @@ import type {
   StoryDetail,
   rpcContract,
 } from "./server";
-import { layoutGraph, type GraphNode, type NodeStatus } from "./graph.js";
+import {
+  layoutGraph,
+  type GraphLayout,
+  type GraphNode,
+  type NodeStatus,
+} from "./graph.js";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +55,14 @@ const OWNED_EPICS_CACHE_VERSION = 1;
 const OWNED_EPICS_CACHE_TTL_MS = 5 * 60_000;
 const GRAPH_CACHE_VERSION = 1;
 const GRAPH_CACHE_TTL_MS = 5 * 60_000;
+const MINIMAP_HIDDEN_KEY = "shortcut-agent:minimap-hidden";
+const MINIMAP_TARGET_AREA = 200 * 140;
+const MINIMAP_MIN_WIDTH = 120;
+const MINIMAP_MAX_WIDTH = 240;
+const MINIMAP_MIN_HEIGHT = 80;
+const MINIMAP_MAX_HEIGHT = 320;
+const MINIMAP_MIN_DOT_RADIUS = 1.25;
+const MINIMAP_MAX_DOT_RADIUS = 3;
 
 const REASONING_LEVELS = [
   "none",
@@ -474,6 +488,240 @@ function Count({ label, value, tone }: { label: string; value: number | null; to
         {value ?? "—"}
       </span>
       <span className="text-xs text-muted-foreground">{label}</span>
+    </div>
+  );
+}
+
+interface ScrollViewport {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function minimapDotClass(node: GraphNode) {
+  return cn(
+    node.isActive || node.status === "active"
+      ? "fill-primary"
+      : node.status === "ready"
+        ? "fill-success"
+        : node.status === "blocked"
+          ? "fill-destructive"
+          : "fill-muted-foreground",
+    node.status === "done" && "opacity-40",
+    node.isActive && node.blocked && "stroke-destructive",
+  );
+}
+
+function readMinimapHidden() {
+  try {
+    return window.localStorage.getItem(MINIMAP_HIDDEN_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function rememberMinimapHidden(hidden: boolean) {
+  try {
+    if (hidden) window.localStorage.setItem(MINIMAP_HIDDEN_KEY, "true");
+    else window.localStorage.removeItem(MINIMAP_HIDDEN_KEY);
+  } catch {
+    // The graph still works when browser storage is unavailable.
+  }
+}
+
+function minimapScale(layout: GraphLayout, scrollerHeight: number) {
+  const aspect = layout.width / layout.height;
+  const maxHeight = Math.min(
+    MINIMAP_MAX_HEIGHT,
+    Math.max(MINIMAP_MIN_HEIGHT, scrollerHeight - 64),
+  );
+  let width = Math.sqrt(MINIMAP_TARGET_AREA * aspect);
+  let height = width / aspect;
+  if (height > maxHeight) {
+    height = maxHeight;
+    width = height * aspect;
+  }
+  if (width > MINIMAP_MAX_WIDTH) {
+    width = MINIMAP_MAX_WIDTH;
+    height = width / aspect;
+  }
+  // Tall, narrow graphs are stretched sideways so their columns stay distinguishable.
+  return {
+    x: Math.max(width, MINIMAP_MIN_WIDTH) / layout.width,
+    y: height / layout.height,
+  };
+}
+
+function minimapDotRadius(layout: GraphLayout, scale: { x: number; y: number }) {
+  let pitch = Number.POSITIVE_INFINITY;
+  layout.nodes.forEach((node, index) => {
+    const previous = layout.nodes[index - 1];
+    if (!previous) return;
+    pitch = Math.min(
+      pitch,
+      previous.rank === node.rank
+        ? (node.y - previous.y) * scale.y
+        : (node.x - previous.x) * scale.x,
+    );
+  });
+  return Math.min(
+    MINIMAP_MAX_DOT_RADIUS,
+    Math.max(MINIMAP_MIN_DOT_RADIUS, pitch * 0.4),
+  );
+}
+
+function GraphMinimap({
+  layout,
+  zoom,
+  scrollerRef,
+}: {
+  layout: GraphLayout;
+  zoom: number;
+  scrollerRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [viewport, setViewport] = useState<ScrollViewport | null>(null);
+  const [hidden, setHidden] = useState(readMinimapHidden);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    // Viewport state lives here so scrolling re-renders only the minimap, not every Story card.
+    const measure = () => {
+      const next = {
+        left: scroller.scrollLeft,
+        top: scroller.scrollTop,
+        width: scroller.clientWidth,
+        height: scroller.clientHeight,
+      };
+      setViewport((current) =>
+        current &&
+        current.left === next.left &&
+        current.top === next.top &&
+        current.width === next.width &&
+        current.height === next.height
+          ? current
+          : next,
+      );
+    };
+    measure();
+    scroller.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [layout, scrollerRef, zoom]);
+
+  const graphWidth = Math.max(1, Math.round(layout.width * zoom));
+  const graphHeight = Math.max(1, Math.round(layout.height * zoom));
+  if (
+    !viewport ||
+    viewport.width <= 0 ||
+    viewport.height <= 0 ||
+    (graphWidth <= viewport.width && graphHeight <= viewport.height)
+  ) {
+    return null;
+  }
+
+  const toggle = (nextHidden: boolean) => {
+    setHidden(nextHidden);
+    rememberMinimapHidden(nextHidden);
+  };
+
+  if (hidden) {
+    return (
+      <Button
+        type="button"
+        size="icon"
+        variant="outline"
+        className="absolute bottom-4 right-4 h-8 w-8 bg-background/90 shadow-sm"
+        aria-label="Show minimap"
+        onClick={() => toggle(false)}
+      >
+        <Icon name="Eye" aria-hidden="true" />
+      </Button>
+    );
+  }
+
+  const scale = minimapScale(layout, viewport.height);
+  const dotRadius = minimapDotRadius(layout, scale);
+  // The graph SVG is centered horizontally when it is narrower than the scroller.
+  const offsetX = Math.max(0, (viewport.width - graphWidth) / 2);
+  const left = Math.max(0, (viewport.left - offsetX) / zoom);
+  const top = Math.max(0, viewport.top / zoom);
+  const right = Math.min(layout.width, (viewport.left - offsetX + viewport.width) / zoom);
+  const bottom = Math.min(layout.height, (viewport.top + viewport.height) / zoom);
+  const centers = new Map(
+    layout.nodes.map((node) => [
+      node.id,
+      {
+        x: (node.x + node.width / 2) * scale.x,
+        y: (node.y + node.height / 2) * scale.y,
+      },
+    ]),
+  );
+
+  return (
+    <div className="pointer-events-none absolute bottom-4 right-4 rounded-md border border-border bg-background/90 shadow-sm">
+      <div className="flex items-center justify-between gap-2 py-0.5 pl-2 pr-0.5 text-[10px] text-muted-foreground">
+        <span>
+          {layout.nodes.length} {layout.nodes.length === 1 ? "Story" : "Stories"}
+        </span>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="pointer-events-auto h-5 w-5"
+          aria-label="Hide minimap"
+          onClick={() => toggle(true)}
+        >
+          <Icon name="X" aria-hidden="true" />
+        </Button>
+      </div>
+      <svg
+        width={Math.round(layout.width * scale.x)}
+        height={Math.round(layout.height * scale.y)}
+        role="img"
+        aria-label="Graph minimap"
+        className="mx-1.5 mb-1.5 block overflow-visible"
+      >
+        {layout.edges.map((edge) => {
+          const source = centers.get(edge.source)!;
+          const target = centers.get(edge.target)!;
+          return (
+            <line
+              key={`${edge.source}:${edge.target}`}
+              x1={source.x}
+              y1={source.y}
+              x2={target.x}
+              y2={target.y}
+              className="stroke-muted-foreground/45"
+              strokeWidth={1}
+            />
+          );
+        })}
+        {layout.nodes.map((node) => (
+          <circle
+            key={node.id}
+            data-story-id={node.id}
+            cx={centers.get(node.id)!.x}
+            cy={centers.get(node.id)!.y}
+            r={dotRadius}
+            className={minimapDotClass(node)}
+            strokeWidth={Math.min(1.5, dotRadius / 2)}
+          />
+        ))}
+        <rect
+          x={left * scale.x}
+          y={top * scale.y}
+          width={Math.max(0, right - left) * scale.x}
+          height={Math.max(0, bottom - top) * scale.y}
+          className="fill-foreground/5 stroke-foreground/60"
+          strokeWidth={1}
+        />
+      </svg>
     </div>
   );
 }
@@ -1197,78 +1445,83 @@ function EpicGraph({ subPath }: { subPath: string }) {
         </div>
       ) : null}
 
-      <div ref={graphScrollerRef} className="min-h-0 flex-1 overflow-auto">
-        {layout.nodes.length === 0 ? (
-          <div className="flex h-full min-h-80 items-center justify-center text-sm text-muted-foreground">
-            {data.nodes.length > 0 && data.counts.done === data.nodes.length
-              ? `All ${data.counts.done} Stories are complete.`
-              : "This Epic has no Stories yet."}
-          </div>
-        ) : (
-          <svg
-            width={Math.max(1, Math.round(layout.width * zoom))}
-            height={Math.max(1, Math.round(layout.height * zoom))}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            role="img"
-            aria-label={`Dependency graph for ${data.epic.name}`}
-            className="mx-auto block"
-          >
-            <defs>
-              <marker
-                id="shortcut-epic-arrow"
-                markerWidth="8"
-                markerHeight="8"
-                refX="7"
-                refY="4"
-                orient="auto"
-                markerUnits="strokeWidth"
-              >
-                <path d="M 0 0 L 8 4 L 0 8 z" className="fill-muted-foreground" />
-              </marker>
-            </defs>
-            <g aria-hidden="true">
-              {layout.edges.map((edge) => {
-                const source = nodeById.get(edge.source);
-                const target = nodeById.get(edge.target);
-                const active = source?.isActive || target?.isActive;
-                const complete = source?.status === "done" && target?.status === "done";
-                return (
-                  <path
-                    key={`${edge.source}:${edge.target}`}
-                    d={edge.path}
-                    className={cn(
-                      "fill-none stroke-muted-foreground/45",
-                      active && "stroke-primary/75",
-                      complete && "opacity-30",
-                    )}
-                    strokeWidth={active ? 2.25 : 1.5}
-                    markerEnd="url(#shortcut-epic-arrow)"
-                  />
-                );
-              })}
-            </g>
-            {layout.nodes.map((node) => (
-              <foreignObject
-                key={node.id}
-                x={node.x}
-                y={node.y}
-                width={node.width}
-                height={node.height}
-              >
-                <div className="h-full p-1">
-                  <StoryNode
-                    node={node}
-                    mutationsEnabled={data.mutationsEnabled}
-                    openInPlugin={openStoriesInPlugin}
-                    starting={startingStoryId === node.id}
-                    onOpen={() => setSelectedStory(node)}
-                    onStartWork={() => setPendingStartStory(node)}
-                  />
-                </div>
-              </foreignObject>
-            ))}
-          </svg>
-        )}
+      <div className="relative min-h-0 flex-1">
+        <div ref={graphScrollerRef} className="h-full overflow-auto">
+          {layout.nodes.length === 0 ? (
+            <div className="flex h-full min-h-80 items-center justify-center text-sm text-muted-foreground">
+              {data.nodes.length > 0 && data.counts.done === data.nodes.length
+                ? `All ${data.counts.done} Stories are complete.`
+                : "This Epic has no Stories yet."}
+            </div>
+          ) : (
+            <svg
+              width={Math.max(1, Math.round(layout.width * zoom))}
+              height={Math.max(1, Math.round(layout.height * zoom))}
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              role="img"
+              aria-label={`Dependency graph for ${data.epic.name}`}
+              className="mx-auto block"
+            >
+              <defs>
+                <marker
+                  id="shortcut-epic-arrow"
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="strokeWidth"
+                >
+                  <path d="M 0 0 L 8 4 L 0 8 z" className="fill-muted-foreground" />
+                </marker>
+              </defs>
+              <g aria-hidden="true">
+                {layout.edges.map((edge) => {
+                  const source = nodeById.get(edge.source);
+                  const target = nodeById.get(edge.target);
+                  const active = source?.isActive || target?.isActive;
+                  const complete = source?.status === "done" && target?.status === "done";
+                  return (
+                    <path
+                      key={`${edge.source}:${edge.target}`}
+                      d={edge.path}
+                      className={cn(
+                        "fill-none stroke-muted-foreground/45",
+                        active && "stroke-primary/75",
+                        complete && "opacity-30",
+                      )}
+                      strokeWidth={active ? 2.25 : 1.5}
+                      markerEnd="url(#shortcut-epic-arrow)"
+                    />
+                  );
+                })}
+              </g>
+              {layout.nodes.map((node) => (
+                <foreignObject
+                  key={node.id}
+                  x={node.x}
+                  y={node.y}
+                  width={node.width}
+                  height={node.height}
+                >
+                  <div className="h-full p-1">
+                    <StoryNode
+                      node={node}
+                      mutationsEnabled={data.mutationsEnabled}
+                      openInPlugin={openStoriesInPlugin}
+                      starting={startingStoryId === node.id}
+                      onOpen={() => setSelectedStory(node)}
+                      onStartWork={() => setPendingStartStory(node)}
+                    />
+                  </div>
+                </foreignObject>
+              ))}
+            </svg>
+          )}
+        </div>
+        {layout.nodes.length > 0 ? (
+          <GraphMinimap layout={layout} zoom={zoom} scrollerRef={graphScrollerRef} />
+        ) : null}
       </div>
       <StoryDetailsDialog
         node={selectedStory}

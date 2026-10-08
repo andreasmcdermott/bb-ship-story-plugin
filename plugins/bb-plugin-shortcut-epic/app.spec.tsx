@@ -6,6 +6,7 @@ import {
   loadPluginApp,
   renderSlot,
 } from "@get-bb/plugin-sdk/testing/app";
+import { layoutGraph } from "./graph.js";
 import type { GraphResponse, rpcContract } from "./server.js";
 
 const longStoryTitle =
@@ -704,5 +705,148 @@ describe("Shortcut Agent nav panel", () => {
     await waitFor(() => expect(graphRequests).toBe(2));
 
     secondSlot.lifecycle.unmount();
+  });
+
+  it("shows a minimap of Story status and the viewport when the graph overflows", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    type PanelProps = ComponentProps<(typeof app.navPanels)[number]["component"]>;
+    const blockedNodes: GraphResponse["nodes"] = [
+      {
+        ...graph.nodes[1]!,
+        id: 4,
+        title: "Blocked follow-up",
+        stateName: "Ready",
+        status: "blocked",
+        blocked: true,
+        position: 4,
+      },
+      {
+        ...graph.nodes[0]!,
+        id: 5,
+        title: "Active but blocked",
+        blocked: true,
+        position: 5,
+      },
+    ];
+    const slot = renderSlot<PanelProps, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        context: { projectId: "proj_1" },
+        rpc: {
+          listOwnedEpics: () => ({ epics: [] }),
+          loadGraph: () => ({
+            ...graph,
+            nodes: [...graph.nodes, ...blockedNodes],
+            edges: [...graph.edges, { source: 1, target: 4 }],
+          }),
+          loadStory: () => storyDetail,
+          executionDefaults: () => executionDefaults,
+          startWork: () => ({ threadId: "thread_1", storyId: 2, title: longStoryTitle }),
+        },
+      },
+    );
+
+    await slot.findByText("Foundation");
+    const graphSvg = slot.getByRole("img", { name: "Dependency graph for Ship agent workflow" });
+    const scroller = graphSvg.parentElement!;
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 2000 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 2000 });
+    fireEvent.scroll(scroller);
+    expect(slot.queryByRole("img", { name: "Graph minimap" })).toBeNull();
+    expect(slot.queryByRole("button", { name: "Show minimap" })).toBeNull();
+
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 360 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 180 });
+    Object.defineProperty(scroller, "scrollLeft", { configurable: true, value: 100 });
+    Object.defineProperty(scroller, "scrollTop", { configurable: true, value: 40 });
+    fireEvent.scroll(scroller);
+
+    const minimap = slot.getByRole("img", { name: "Graph minimap" });
+    const dotClasses = new Map(
+      Array.from(minimap.querySelectorAll("circle"), (dot) => [
+        dot.getAttribute("data-story-id"),
+        dot.getAttribute("class") ?? "",
+      ]),
+    );
+    expect(dotClasses.size).toBe(4);
+    expect(dotClasses.get("1")).toContain("fill-primary");
+    expect(dotClasses.get("2")).toContain("fill-success");
+    expect(dotClasses.get("4")).toContain("fill-destructive");
+    expect(dotClasses.get("5")).toContain("fill-primary");
+    expect(dotClasses.get("5")).toContain("stroke-destructive");
+    expect(minimap.querySelectorAll("line")).toHaveLength(2);
+
+    const layout = layoutGraph(
+      [graph.nodes[0]!, graph.nodes[1]!, ...blockedNodes],
+      [...graph.edges, { source: 1, target: 4 }],
+    );
+    const minimapWidth = Number(minimap.getAttribute("width"));
+    const minimapHeight = Number(minimap.getAttribute("height"));
+    const viewport = minimap.querySelector("rect")!;
+    expect(Number(viewport.getAttribute("x")) / minimapWidth).toBeCloseTo(100 / layout.width, 2);
+    expect(Number(viewport.getAttribute("y")) / minimapHeight).toBeCloseTo(40 / layout.height, 2);
+    expect(Number(viewport.getAttribute("width")) / minimapWidth).toBeCloseTo(360 / layout.width, 2);
+    expect(Number(viewport.getAttribute("height")) / minimapHeight).toBeCloseTo(180 / layout.height, 2);
+
+    fireEvent.click(slot.getByRole("button", { name: "Show completed (1)" }));
+    expect(slot.getByRole("img", { name: "Graph minimap" }).querySelectorAll("circle")).toHaveLength(5);
+
+    fireEvent.click(slot.getByRole("button", { name: "Hide minimap" }));
+    expect(slot.queryByRole("img", { name: "Graph minimap" })).toBeNull();
+    expect(window.localStorage.getItem("shortcut-agent:minimap-hidden")).toBe("true");
+    fireEvent.click(slot.getByRole("button", { name: "Show minimap" }));
+    expect(slot.getByRole("img", { name: "Graph minimap" })).toBeTruthy();
+    expect(window.localStorage.getItem("shortcut-agent:minimap-hidden")).toBeNull();
+
+    slot.lifecycle.unmount();
+  });
+
+  it("keeps minimap dots separate and columns readable for a tall Epic", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    type PanelProps = ComponentProps<(typeof app.navPanels)[number]["component"]>;
+    const nodes: GraphResponse["nodes"] = Array.from({ length: 60 }, (_, index) => ({
+      ...graph.nodes[1]!,
+      id: 100 + index,
+      title: `Story ${index}`,
+      position: index,
+    }));
+    const slot = renderSlot<PanelProps, typeof rpcContract>(
+      app.navPanels[0]!,
+      { subPath: "" },
+      {
+        context: { projectId: "proj_1" },
+        rpc: {
+          listOwnedEpics: () => ({ epics: [] }),
+          loadGraph: () => ({
+            ...graph,
+            counts: { ready: 60, active: 0, blocked: 0, done: 0, other: 0 },
+            nodes,
+            edges: [],
+          }),
+          loadStory: () => storyDetail,
+          executionDefaults: () => executionDefaults,
+          startWork: () => ({ threadId: "thread_1", storyId: 100, title: "Story 0" }),
+        },
+      },
+    );
+
+    await slot.findByText("Story 0");
+    const graphSvg = slot.getByRole("img", { name: "Dependency graph for Ship agent workflow" });
+    const scroller = graphSvg.parentElement!;
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 800 });
+    fireEvent.scroll(scroller);
+
+    const minimap = slot.getByRole("img", { name: "Graph minimap" });
+    expect(slot.getByText("60 Stories")).toBeTruthy();
+    expect(Number(minimap.getAttribute("width"))).toBeGreaterThanOrEqual(120);
+    expect(Number(minimap.getAttribute("height"))).toBeLessThanOrEqual(320);
+    const dots = Array.from(minimap.querySelectorAll("circle"));
+    const radius = Number(dots[0]!.getAttribute("r"));
+    const pitch = Number(dots[1]!.getAttribute("cy")) - Number(dots[0]!.getAttribute("cy"));
+    expect(radius * 2).toBeLessThan(pitch);
+
+    slot.lifecycle.unmount();
   });
 });
