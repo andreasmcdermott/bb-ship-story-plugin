@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Shortcut Agent Story details", () => {
+describe("Ship Story details", () => {
   it("loads and normalizes one Story for the plugin modal", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));

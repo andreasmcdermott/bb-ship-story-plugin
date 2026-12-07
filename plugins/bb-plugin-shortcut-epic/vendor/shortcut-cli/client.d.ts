@@ -24,6 +24,7 @@ export interface ShortcutStory {
   position?: number | string;
   updated_at?: string;
   blocked?: boolean;
+  story_type?: string;
   archived?: boolean;
   story_links?:
     | ShortcutStoryLink[]
@@ -76,5 +77,7 @@ export class ShortcutClient {
   listWorkflowStates(): Promise<ShortcutWorkflowState[]>;
   getEpic(id: number | string): Promise<ShortcutEpic>;
   listEpicStories(epicId: number | string, options?: { fields?: string }): Promise<ShortcutStory[]>;
+  getStory(id: number): Promise<ShortcutStory>;
+  listStoryComments(id: number): Promise<Array<{ id: number; author?: unknown; text?: string; created_at?: string }>>;
   storyLinks(story: ShortcutStory | number | string): Promise<ShortcutStoryLink[]>;
 }

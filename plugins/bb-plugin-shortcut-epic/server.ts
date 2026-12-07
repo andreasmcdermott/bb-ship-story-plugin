@@ -1,15 +1,15 @@
+import { addDependency } from "./vendor/shortcut-cli/dependencies.js";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { parseArgv, flag } from "./vendor/shortcut-cli/args.js";
 import {
   ShortcutClient,
   unwrapEntities,
   unwrapEntity,
 } from "./vendor/shortcut-cli/client.js";
-import { commandHelp, globalHelp } from "./vendor/shortcut-cli/help.js";
-import { formatHuman, VERSION } from "./vendor/shortcut-cli/main.js";
 import {
   classifyStories,
+  isReady,
+  storyEpicId,
   stateIndex,
   storyState,
   summarizeStory,
@@ -17,7 +17,6 @@ import {
 import type { GraphEdge, GraphNode, NodeStatus } from "./graph.js";
 import {
   CONFIG_FILENAME,
-  createShortcutService,
   resolveConfiguredProject,
 } from "./shortcut-service.js";
 
@@ -62,7 +61,6 @@ const graphResponseSchema = z.object({
   edges: z.array(graphEdgeSchema),
   warnings: z.array(z.string()),
   configuredEpicId: z.number().int().nullable(),
-  mutationsEnabled: z.boolean(),
   generatedAt: z.string(),
 });
 
@@ -115,17 +113,8 @@ const executionSelectionSchema = z
   .object({
     providerId: z.string().min(1),
     model: z.string().min(1),
-    reasoningLevel: z.enum([
-      "none",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "ultracode",
-      "max",
-      "ultra",
-    ]),
-    serviceTier: z.enum(["default", "fast"]).optional(),
+    reasoningLevel: z.string().min(1),
+    serviceTier: z.string().min(1).optional(),
   })
   .strict();
 
@@ -177,48 +166,6 @@ export const rpcContract = defineRpcContract({
   },
 });
 
-const shownStorySchema = z
-  .object({
-    story: z
-      .object({
-        id: z.number().int(),
-        title: z.string().nullish(),
-        app_url: z.string().nullish(),
-        description: z.string().nullish(),
-        state: z
-          .object({
-            name: z.string().nullish(),
-            type: z.string().nullish(),
-          })
-          .nullish(),
-        story_type: z.string().nullish(),
-        blocked: z.boolean().nullish(),
-        owners: z
-          .array(
-            z.object({
-              id: z.union([z.string(), z.number()]),
-              name: z.string().nullish(),
-            }),
-          )
-          .nullish(),
-        updated_at: z.string().nullish(),
-      })
-      .passthrough(),
-    comments: z
-      .array(
-        z
-          .object({
-            id: z.number().int(),
-            author: z.unknown().optional(),
-            text: z.string().nullish(),
-            created_at: z.string().nullish(),
-          })
-          .passthrough(),
-      )
-      .optional(),
-  })
-  .passthrough();
-
 function commentAuthorName(author: unknown) {
   if (typeof author === "string" && author.trim()) return author;
   if (!author || typeof author !== "object") return null;
@@ -229,14 +176,6 @@ function commentAuthorName(author: unknown) {
     }
   }
   return null;
-}
-
-function cliFailure(payload: Record<string, unknown>, fallback: string) {
-  const error = payload.error;
-  if (error && typeof error === "object" && "message" in error) {
-    return new Error(String((error as { message: unknown }).message));
-  }
-  return new Error(fallback);
 }
 
 function spawnExecutionArgs(execution: ExecutionSelection) {
@@ -254,54 +193,6 @@ function spawnExecutionArgs(execution: ExecutionSelection) {
       ...(execution.serviceTier ? { serviceTier: "explicit" as const } : {}),
     },
   } as const;
-}
-
-function startWorkPrompt({
-  storyId,
-  title,
-  url,
-  epicId,
-  description,
-}: {
-  storyId: number;
-  title: string;
-  url: string | null;
-  epicId: number;
-  description: string;
-}) {
-  const body = description.trim() || "_This Story has no description._";
-  return [
-    `# sc-${storyId}: ${title}`,
-    "",
-    url ? `Shortcut: ${url}` : null,
-    `Epic: ${epicId}`,
-    "",
-    "## Description",
-    "",
-    body,
-    "",
-    "---",
-    "",
-    "This Story is not claimed yet. Claim it before you change anything, so no",
-    "other agent picks it up:",
-    "",
-    `    bb shortcut-agent start ${storyId} --epic ${epicId}`,
-    "",
-    "Exit code 4 with `claim_conflict` means another agent claimed it first — stop",
-    "and report that instead of implementing it anyway. Exit code 3 with",
-    "`agent_mutations_disabled` means the bb plugin setting is off.",
-    "",
-    "Once you own it, implement it from the description above. When the work is",
-    "done and verified:",
-    "",
-    `    bb shortcut-agent complete ${storyId} --summary '<what changed>' --verification '<how it was checked>'`,
-    "",
-    "If you cannot proceed, hand the Story back instead of leaving it claimed:",
-    "",
-    `    bb shortcut-agent release ${storyId} --reason '<why>'`,
-  ]
-    .filter((line) => line !== null)
-    .join("\n");
 }
 
 function statusByStoryId(
@@ -328,18 +219,18 @@ export default async function plugin(bb: BbPluginApi) {
       type: "project",
       label: "Default bb project",
       description:
-        "Optional. Used when the panel, CLI command, or native tool has no project context, or when several projects have Shortcut config.",
+        "Optional. Used when the panel or dependency tool has no project context, or when several projects have Shortcut config.",
     },
     enableAgentMutations: {
       type: "boolean",
-      label: "Enable agent mutations",
+      label: "Allow agents to link dependencies",
       description:
-        "Allow bb plugin commands and native agent tools to create or change Shortcut Stories. Read-only commands and tools remain available when disabled.",
+        "Let agents record blocking relationships between Stories when planning work.",
       default: false,
     },
     openStoriesInPlugin: {
       type: "boolean",
-      label: "Open Stories in Shortcut Agent",
+      label: "Open Stories in Ship Story",
       description:
         "When on, clicking a Story card opens its details in the current view. When off, cards open the Shortcut website. The card menu always includes Open in Shortcut.",
       default: true,
@@ -349,304 +240,48 @@ export default async function plugin(bb: BbPluginApi) {
   const initial = await settings.get();
   if (!initial.apiToken && !process.env.SHORTCUT_API_TOKEN) {
     bb.status.needsConfiguration(
-      "Set the Shortcut API token in Extensions → Plugins → Shortcut Agent.",
+      "Set the Shortcut API token in Extensions → Plugins → Ship Story.",
     );
   }
 
-  const shortcut = createShortcutService(bb, settings);
-  let mutationsEnabled = initial.enableAgentMutations;
-  settings.onChange((next) => {
-    mutationsEnabled = next.enableAgentMutations;
-  });
+  async function connection(projectId: string | null, signal?: AbortSignal) {
+    const current = await settings.get();
+    const token = current.apiToken ?? process.env.SHORTCUT_API_TOKEN;
+    if (!token) throw new Error("Set the Shortcut API token in Extensions → Plugins → Ship Story.");
+    const configured = await resolveConfiguredProject(bb, projectId, current.project);
+    const client = new ShortcutClient({
+      token,
+      workspace: configured.config.workspace,
+      baseUrl: process.env.SHORTCUT_API_URL,
+      signal,
+    });
+    return { configured, client };
+  }
 
-  bb.cli.register({
-    name: "shortcut-agent",
-    summary:
-      "Read and coordinate Shortcut Agent Stories using the plugin's server-side token and current bb project scope.",
-    commands: [
-      { name: "context", summary: "Summarize the configured Epic work graph", usage: "bb shortcut-agent context [--epic ID]" },
-      { name: "list", summary: "List every Story in the configured Epic", usage: "bb shortcut-agent list [--epic ID]" },
-      { name: "ready", summary: "List unblocked, unclaimed Ready Stories", usage: "bb shortcut-agent ready [--epic ID]" },
-      { name: "blocked", summary: "List blocked Stories and their blockers", usage: "bb shortcut-agent blocked [--epic ID]" },
-      { name: "show", summary: "Show a Story, description, and recent comments", usage: "bb shortcut-agent show STORY [--all-comments]" },
-      { name: "create", summary: "Create a Story in the configured Epic (mutations must be enabled)", usage: "bb shortcut-agent create --title TITLE --description TEXT [relations]" },
-      { name: "edit", summary: "Edit an existing Story (mutations must be enabled)", usage: "bb shortcut-agent edit STORY [field options]" },
-      { name: "start", summary: "Claim and start a Ready Story (mutations must be enabled)", usage: "bb shortcut-agent start STORY [--agent ID]" },
-      { name: "complete", summary: "Complete an owned Story (mutations must be enabled)", usage: "bb shortcut-agent complete STORY --summary TEXT" },
-      { name: "cancel", summary: "Cancel a Story with a reason (mutations must be enabled)", usage: "bb shortcut-agent cancel STORY --reason TEXT" },
-      { name: "release", summary: "Release an owned Story back to Ready (mutations must be enabled)", usage: "bb shortcut-agent release STORY --reason TEXT" },
-      { name: "handoff", summary: "Record progress and optionally release a Story (mutations must be enabled)", usage: "bb shortcut-agent handoff STORY --summary TEXT [--release]" },
-      { name: "dep", summary: "Add or remove one Story relationship (mutations must be enabled)", usage: "bb shortcut-agent dep add|remove STORY --blocked-by|--blocks|--duplicates|--duplicated-by|--related-to OTHER" },
-      { name: "claims", summary: "List in-flight or stale claims", usage: "bb shortcut-agent claims [--stale] [--stale-minutes N]" },
-      { name: "config", summary: "Show effective bb project Shortcut Agent configuration", usage: "bb shortcut-agent config" },
-      { name: "doctor", summary: "Check Shortcut connectivity and project configuration", usage: "bb shortcut-agent doctor" },
-    ],
-    async run(argv, context) {
-      const parsed = parseArgv(argv);
-      if (parsed.command === "help" || flag(parsed.options, "help")) {
-        const helpCommand = parsed.command === "help" ? parsed.args[0] : parsed.command;
-        const helpSubcommand = parsed.command === "help" ? parsed.args[1] : parsed.subcommand;
-        const help = helpCommand ? commandHelp(helpCommand, helpSubcommand) : globalHelp(VERSION);
-        if (!help) {
-          return { exitCode: 2, stderr: `Unknown help topic: ${[helpCommand, helpSubcommand].filter(Boolean).join(" ")}\n` };
-        }
-        return {
-          exitCode: 0,
-          stdout: `${help.replaceAll("shortcut-agent", "bb shortcut-agent")}\n\nbb integration: project scope and API origin are server-controlled; init, --config, --api-url, and --description-file are unsupported.\n`,
-        };
-      }
-      if (parsed.command === "version" || flag(parsed.options, "version")) {
-        return { exitCode: 0, stdout: `${VERSION}\n` };
-      }
-      const result = await shortcut.execute(argv, context);
-      const output = flag(parsed.options, "human")
-        ? formatHuman(result.payload)
-        : JSON.stringify(result.payload, null, flag(parsed.options, "pretty") ? 2 : 0);
-      return result.exitCode === 0
-        ? { exitCode: 0, stdout: `${output}\n` }
-        : { exitCode: result.exitCode, stderr: `${output}\n` };
-    },
-  });
-
-  const readToolNames = ["shortcut_agent_context", "shortcut_agent_show"];
-  const mutationToolNames = [
-    "shortcut_agent_create",
-    "shortcut_agent_edit",
-    "shortcut_agent_add_dependency",
-    "shortcut_agent_start",
-    "shortcut_agent_complete",
-    "shortcut_agent_release",
-  ];
-  bb.agents.configure(() => ({
-    tools: mutationsEnabled ? [...readToolNames, ...mutationToolNames] : readToolNames,
-    skills: mutationsEnabled ? ["agent-next-ready"] : [],
-  }));
-
+  let allowDependencies = initial.enableAgentMutations;
+  settings.onChange((next) => { allowDependencies = next.enableAgentMutations; });
+  bb.agents.configure(() => ({ tools: allowDependencies ? ["ship_story_add_dependency"] : [], skills: [] }));
   bb.agents.registerTool({
-    name: "shortcut_agent_context",
-    description: "Summarize ready, active, blocked, and recently completed Stories in the Shortcut Epic configured for the current bb project.",
-    parameters: z.object({ epicId: z.number().int().positive().optional() }).strict(),
-    presentation: { label: { pending: "Loading Shortcut work graph", completed: "Loaded Shortcut work graph" } },
-    execute({ epicId }, context) {
-      return shortcut.executeTool(
-        ["context", ...(epicId ? ["--epic", String(epicId)] : [])],
-        context,
-      );
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_show",
-    description: "Read one Shortcut Story, including its full description and recent human or agent-event comments. Always use this before starting work on a Story.",
-    instructions: "Call shortcut_agent_show before shortcut_agent_start so the Story description and handoff context are known.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        allComments: z.boolean().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Reading Shortcut Story", completed: "Read Shortcut Story" } },
-    execute({ storyId, allComments }, context) {
-      return shortcut.executeTool(
-        ["show", String(storyId), ...(allComments ? ["--all-comments"] : [])],
-        context,
-      );
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_create",
-    description: "Create an unowned Shortcut Story in the configured Epic's Ready state, with optional dependency links. Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        title: z.string().min(1),
-        description: z.string().min(1),
-        type: z.enum(["bug", "chore", "feature"]).optional(),
-        estimate: z.number().int().positive().optional(),
-        blockedBy: z.array(z.number().int().positive()).optional(),
-        blocks: z.array(z.number().int().positive()).optional(),
-        duplicates: z.array(z.number().int().positive()).optional(),
-        duplicatedBy: z.array(z.number().int().positive()).optional(),
-        relatedTo: z.array(z.number().int().positive()).optional(),
-        epicId: z.number().int().positive().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Creating Shortcut Story", completed: "Created Shortcut Story" } },
-    execute(input, context) {
-      const argv = ["create", "--title", input.title, "--description", input.description];
-      if (input.type) argv.push("--type", input.type);
-      if (input.estimate) argv.push("--estimate", String(input.estimate));
-      if (input.epicId) argv.push("--epic", String(input.epicId));
-      for (const id of input.blockedBy ?? []) argv.push("--blocked-by", String(id));
-      for (const id of input.blocks ?? []) argv.push("--blocks", String(id));
-      for (const id of input.duplicates ?? []) argv.push("--duplicates", String(id));
-      for (const id of input.duplicatedBy ?? []) argv.push("--duplicated-by", String(id));
-      for (const id of input.relatedTo ?? []) argv.push("--related-to", String(id));
-      return shortcut.executeTool(argv, context);
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_edit",
-    description: "Edit fields on an existing Shortcut Story. Lifecycle state changes should use the dedicated start, complete, or release tools. Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        title: z.string().min(1).optional(),
-        description: z.string().optional(),
-        type: z.enum(["bug", "chore", "feature"]).optional(),
-        estimate: z.number().int().positive().optional(),
-        clearEstimate: z.boolean().optional(),
-        moveToEpicId: z.number().int().positive().optional(),
-        teamId: z.string().min(1).optional(),
-        clearTeam: z.boolean().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Editing Shortcut Story", completed: "Edited Shortcut Story" } },
-    execute(input, context) {
-      const argv = ["edit", String(input.storyId)];
-      if (input.title !== undefined) argv.push("--title", input.title);
-      if (input.description !== undefined) argv.push("--description", input.description);
-      if (input.type) argv.push("--type", input.type);
-      if (input.estimate) argv.push("--estimate", String(input.estimate));
-      if (input.clearEstimate) argv.push("--clear-estimate");
-      if (input.moveToEpicId) argv.push("--move-to-epic", String(input.moveToEpicId));
-      if (input.teamId) argv.push("--set-team", input.teamId);
-      if (input.clearTeam) argv.push("--clear-team");
-      return shortcut.executeTool(argv, context);
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_add_dependency",
-    description: "Add one blocks, blocked-by, duplicates, duplicated-by, or related-to relationship between Shortcut Stories, preserving the CLI's cycle and cross-Epic safety checks. Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        relation: z.enum(["blocked-by", "blocks", "duplicates", "duplicated-by", "related-to"]),
-        otherStoryId: z.number().int().positive(),
-        allowCrossEpic: z.boolean().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Adding Shortcut dependency", completed: "Added Shortcut dependency" } },
-    execute(input, context) {
-      return shortcut.executeTool(
-        [
-          "dep",
-          "add",
-          String(input.storyId),
-          `--${input.relation}`,
-          String(input.otherStoryId),
-          ...(input.allowCrossEpic ? ["--allow-cross-epic"] : []),
-        ],
-        context,
-      );
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_start",
-    description: "Claim an unowned, unblocked Ready Story and move it to Started. The current bb thread is used as agent identity unless agentId is supplied. Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        agentId: z.string().min(1).optional(),
-        epicId: z.number().int().positive().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Claiming Shortcut Story", completed: "Claimed Shortcut Story" } },
-    execute(input, context) {
-      return shortcut.executeTool(
-        [
-          "start",
-          String(input.storyId),
-          ...(input.agentId ? ["--agent", input.agentId] : []),
-          ...(input.epicId ? ["--epic", String(input.epicId)] : []),
-        ],
-        context,
-      );
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_complete",
-    description: "Record completion evidence and move an owned Started Story to Review (or Done when configured). Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        summary: z.string().min(1),
-        verification: z.string().min(1).optional(),
-        evidence: z.string().min(1).optional(),
-        changed: z.string().min(1).optional(),
-        remaining: z.string().min(1).optional(),
-        agentId: z.string().min(1).optional(),
-        epicId: z.number().int().positive().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Completing Shortcut Story", completed: "Completed Shortcut Story" } },
-    execute(input, context) {
-      const argv = ["complete", String(input.storyId), "--summary", input.summary];
-      for (const [name, value] of [
-        ["verification", input.verification],
-        ["evidence", input.evidence],
-        ["changed", input.changed],
-        ["remaining", input.remaining],
-        ["agent", input.agentId],
-      ] as const) {
-        if (value) argv.push(`--${name}`, value);
-      }
-      if (input.epicId) argv.push("--epic", String(input.epicId));
-      return shortcut.executeTool(argv, context);
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "shortcut_agent_release",
-    description: "Record a reason, clear Story owners, and return a Story to Ready. Use force only to recover a confirmed stale claim. Requires Enable agent mutations.",
-    parameters: z
-      .object({
-        storyId: z.number().int().positive(),
-        reason: z.string().min(1),
-        force: z.boolean().optional(),
-        agentId: z.string().min(1).optional(),
-        epicId: z.number().int().positive().optional(),
-      })
-      .strict(),
-    presentation: { label: { pending: "Releasing Shortcut Story", completed: "Released Shortcut Story" } },
-    execute(input, context) {
-      return shortcut.executeTool(
-        [
-          "release",
-          String(input.storyId),
-          "--reason",
-          input.reason,
-          ...(input.force ? ["--force"] : []),
-          ...(input.agentId ? ["--agent", input.agentId] : []),
-          ...(input.epicId ? ["--epic", String(input.epicId)] : []),
-        ],
-        context,
-      );
+    name: "ship_story_add_dependency",
+    description: "Record that one Shortcut Story must finish before another can start.",
+    instructions: "When planning or splitting work into Shortcut Stories, link genuine prerequisites. Use the prerequisite as blockerId and the dependent Story as blockedId. Leave independent Stories unlinked.",
+    parameters: z.object({
+      blockerId: z.number().int().positive(),
+      blockedId: z.number().int().positive(),
+      allowCrossEpic: z.boolean().optional(),
+    }).strict(),
+    presentation: { label: { pending: "Adding Story dependency", completed: "Added Story dependency" } },
+    async execute({ blockerId, blockedId, allowCrossEpic }, context) {
+      if (!(await settings.get()).enableAgentMutations) throw new Error("Dependency linking is disabled.");
+      const { client } = await connection(context.projectId, context.signal);
+      const result = await addDependency(client, { subjectId: blockerId, objectId: blockedId, verb: "blocks" }, allowCrossEpic);
+      return JSON.stringify({ link: result.link, unchanged: result.unchanged ?? false, warnings: result.warnings });
     },
   });
 
   bb.rpc.register(rpcContract, {
     async listOwnedEpics({ projectId }) {
-      const current = await settings.get();
-      const token = current.apiToken ?? process.env.SHORTCUT_API_TOKEN;
-      if (!token) {
-        throw new Error(
-          "Shortcut API token is not configured. Set it in Extensions → Plugins → Shortcut Agent.",
-        );
-      }
-
-      const configured = await resolveConfiguredProject(bb, projectId, current.project);
-      const client = new ShortcutClient({
-        token,
-        workspace: configured.config.workspace,
-        baseUrl:
-          process.env.SHORTCUT_API_URL ??
-          "https://api.app.shortcut.com",
-      });
+      const { client } = await connection(projectId);
       const [identityPayload, epicsPayload] = await Promise.all([
         client.request("GET", "/api/v3/member"),
         client.request("GET", "/api/v3/epics", {
@@ -692,29 +327,13 @@ export default async function plugin(bb: BbPluginApi) {
       return { epics: owned };
     },
     async loadGraph({ projectId, epicId }) {
-      const current = await settings.get();
-      const token = current.apiToken ?? process.env.SHORTCUT_API_TOKEN;
-      if (!token) {
-        throw new Error(
-          "Shortcut API token is not configured. Set it in Extensions → Plugins → Shortcut Agent.",
-        );
-      }
-
-      const configured = await resolveConfiguredProject(bb, projectId, current.project);
+      const { configured, client } = await connection(projectId);
       const selectedEpicId = epicId ?? configured.config.epic_id;
       if (!selectedEpicId) {
         throw new Error(
           "No Epic is selected. Enter an Epic ID in the panel or add epic_id to .shortcut-agent.json.",
         );
       }
-      const client = new ShortcutClient({
-        token,
-        workspace: configured.config.workspace,
-        baseUrl:
-          process.env.SHORTCUT_API_URL ??
-          "https://api.app.shortcut.com",
-      });
-
       const [epic, stories, workflowStates] = await Promise.all([
         client.getEpic(selectedEpicId),
         client.listEpicStories(selectedEpicId),
@@ -807,35 +426,28 @@ export default async function plugin(bb: BbPluginApi) {
         edges,
         warnings,
         configuredEpicId: configured.config.epic_id ?? null,
-        mutationsEnabled: current.enableAgentMutations,
         generatedAt: new Date().toISOString(),
       };
     },
 
     async loadStory({ storyId, projectId }) {
-      const detail = await shortcut.execute(["show", String(storyId)], {
-        projectId: projectId ?? undefined,
-      });
-      if (detail.exitCode !== 0) {
-        throw cliFailure(detail.payload, `Could not read Story ${storyId}.`);
-      }
-      const shown = shownStorySchema.safeParse(detail.payload);
-      if (!shown.success) {
-        throw new Error(`Shortcut returned an invalid response for Story ${storyId}.`);
-      }
-      const story = shown.data.story;
+      const { client } = await connection(projectId);
+      const [raw, states, comments] = await Promise.all([
+        client.getStory(storyId), client.listWorkflowStates(), client.listStoryComments(storyId),
+      ]);
+      const story = summarizeStory(raw, stateIndex(states));
       return {
         id: story.id,
         title: story.title ?? `Story ${story.id}`,
         url: story.app_url ?? null,
-        description: story.description ?? "",
+        description: raw.description ?? "",
         stateName: story.state?.name ?? story.state?.type ?? "Unknown",
         stateType: story.state?.type ?? "unknown",
-        storyType: story.story_type ?? null,
+        storyType: raw.story_type ?? null,
         blocked: story.blocked ?? false,
         owners: (story.owners ?? []).map((owner) => owner.name ?? String(owner.id)),
         updatedAt: story.updated_at ?? null,
-        comments: (shown.data.comments ?? []).map((comment) => ({
+        comments: comments.slice(-10).map((comment) => ({
           id: comment.id,
           author: commentAuthorName(comment.author),
           text: comment.text ?? "",
@@ -861,49 +473,33 @@ export default async function plugin(bb: BbPluginApi) {
     },
 
     async startWork({ storyId, projectId, epicId, execution }) {
-      const current = await settings.get();
-      const token = current.apiToken ?? process.env.SHORTCUT_API_TOKEN;
-      if (!token) {
-        throw new Error(
-          "Shortcut API token is not configured. Set it in Extensions → Plugins → Shortcut Agent.",
-        );
+      const { configured, client } = await connection(projectId);
+      const [story, states] = await Promise.all([client.getStory(storyId), client.listWorkflowStates()]);
+      const selectedEpic = epicId ?? configured.config.epic_id;
+      if (selectedEpic && storyEpicId(story) !== selectedEpic) {
+        throw new Error(`Story ${storyId} is outside the selected Epic.`);
       }
-      if (!current.enableAgentMutations) {
-        throw new Error(
-          "The agent has to claim the Story before working it. Enable agent mutations in Extensions → Plugins → Shortcut Agent first.",
-        );
-      }
+      if (!isReady(story, stateIndex(states))) throw new Error(`Story ${storyId} is no longer ready to start.`);
+      const title = story.name ?? `Story ${storyId}`;
 
-      const configured = await resolveConfiguredProject(bb, projectId, current.project);
-      const selectedEpicId = epicId ?? configured.config.epic_id;
-      if (!selectedEpicId) {
-        throw new Error(
-          "No Epic is selected. Enter an Epic ID in the panel or add epic_id to .shortcut-agent.json.",
-        );
-      }
-
-      const detail = await shortcut.execute(["show", String(storyId)], {
-        projectId: configured.project.id,
-      });
-      if (detail.exitCode !== 0) {
-        throw cliFailure(detail.payload, `Could not read Story ${storyId}.`);
-      }
-      const shown = shownStorySchema.safeParse(detail.payload);
-      const story = shown.success ? shown.data.story : null;
-      const title = story?.title ?? `Story ${storyId}`;
-
+      const command = "/ship-story";
       const thread = await bb.sdk.threads.spawn({
         projectId: configured.project.id,
         environment: { type: "project-default" },
         title: `sc-${storyId}: ${title}`,
         ...(execution ? spawnExecutionArgs(execution) : {}),
-        prompt: startWorkPrompt({
-          storyId,
-          title,
-          url: story?.app_url ?? null,
-          epicId: Number(selectedEpicId),
-          description: story?.description ?? "",
-        }),
+        input: [{
+          type: "text",
+          text: `${command} ${storyId} --watch`,
+          mentions: [{
+            start: 0,
+            end: command.length,
+            resource: {
+              kind: "command", trigger: "/", name: "ship-story", label: command,
+              origin: "user", source: "skill", argumentHint: null,
+            },
+          }],
+        }],
       });
 
       return { threadId: thread.id, storyId, title };

@@ -68,7 +68,6 @@ const graph: GraphResponse = {
   edges: [{ source: 1, target: 2 }],
   warnings: [],
   configuredEpicId: 42,
-  mutationsEnabled: true,
   generatedAt: "2026-08-19T17:00:00.000Z",
 };
 
@@ -117,7 +116,7 @@ function installLocalStorage() {
   });
 }
 
-describe("Shortcut Agent nav panel", () => {
+describe("Ship Story nav panel", () => {
   beforeEach(installLocalStorage);
 
   it("renders graph state and refreshes through RPC", async () => {
@@ -125,7 +124,7 @@ describe("Shortcut Agent nav panel", () => {
     expect(app.navPanels).toHaveLength(1);
     expect(app.navPanels[0]).toMatchObject({
       id: "epic-graph",
-      title: "Shortcut Agent",
+      title: "Ship Story",
       path: "epic",
     });
 
@@ -250,7 +249,7 @@ describe("Shortcut Agent nav panel", () => {
     await slot.findByText("Ship agent workflow");
     fireEvent.click(
       slot.getByRole("button", {
-        name: `View sc-2: ${longStoryTitle} in Shortcut Agent`,
+        name: `View sc-2: ${longStoryTitle} in Ship Story`,
       }),
     );
 
@@ -308,7 +307,7 @@ describe("Shortcut Agent nav panel", () => {
     slot.lifecycle.unmount();
   });
 
-  it("claims a ready Story from the card menu and opens the new thread", async () => {
+  it("starts a ready Story from the card menu and opens the new thread", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     type PanelProps = ComponentProps<(typeof app.navPanels)[number]["component"]>;
     const slot = renderSlot<PanelProps, typeof rpcContract>(
@@ -467,7 +466,7 @@ describe("Shortcut Agent nav panel", () => {
     slot.lifecycle.unmount();
   });
 
-  it("does not offer a claim for Stories that are not ready", async () => {
+  it("does not offer to start Stories that are not ready", async () => {
     const app = await loadPluginApp(() => import("./app.js"));
     type PanelProps = ComponentProps<(typeof app.navPanels)[number]["component"]>;
     const slot = renderSlot<PanelProps, typeof rpcContract>(
@@ -477,7 +476,7 @@ describe("Shortcut Agent nav panel", () => {
         context: { projectId: "proj_1" },
         rpc: {
           listOwnedEpics: () => ({ epics: [] }),
-          loadGraph: () => ({ ...graph, mutationsEnabled: false }),
+          loadGraph: () => graph,
           loadStory: () => storyDetail,
           executionDefaults: () => executionDefaults,
           startWork: () => ({
@@ -653,7 +652,7 @@ describe("Shortcut Agent nav panel", () => {
       false,
     );
     expect(slot.getByText("Loading Epic graph…")).toBeTruthy();
-    expect(slot.queryByText("Loading Shortcut Agent…")).toBeNull();
+    expect(slot.queryByText("Loading Ship Story…")).toBeNull();
 
     expect((slot.getByRole("button", { name: "Zoom in" }) as HTMLButtonElement).disabled).toBe(true);
 
@@ -701,7 +700,7 @@ describe("Shortcut Agent nav panel", () => {
       { context: { projectId: "proj_1" }, rpc },
     );
     expect(secondSlot.getByText("Foundation")).toBeTruthy();
-    expect(secondSlot.queryByText("Loading Shortcut Agent…")).toBeNull();
+    expect(secondSlot.queryByText("Loading Ship Story…")).toBeNull();
     await waitFor(() => expect(graphRequests).toBe(2));
 
     secondSlot.lifecycle.unmount();

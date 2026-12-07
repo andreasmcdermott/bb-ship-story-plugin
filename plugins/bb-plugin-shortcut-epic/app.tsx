@@ -64,17 +64,6 @@ const MINIMAP_MAX_HEIGHT = 320;
 const MINIMAP_MIN_DOT_RADIUS = 1.25;
 const MINIMAP_MAX_DOT_RADIUS = 3;
 
-const REASONING_LEVELS = [
-  "none",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "ultracode",
-  "max",
-  "ultra",
-] as const;
-
 const STATUS_LABELS: Record<NodeStatus, string> = {
   ready: "Ready",
   active: "Active",
@@ -101,27 +90,22 @@ function nodeClass(node: GraphNode) {
   );
 }
 
-function startWorkBlockedReason(node: GraphNode, mutationsEnabled: boolean) {
-  if (!mutationsEnabled) {
-    return "Enable agent mutations in Extensions → Plugins → Shortcut Agent to claim Stories.";
-  }
+function startWorkBlockedReason(node: GraphNode) {
   if (node.status === "blocked" || node.blocked) return "This Story is blocked.";
   if (node.status === "ready") return null;
-  return `This Story is in ${node.stateName} and is not claimable.`;
+  return `This Story is in ${node.stateName} and is not ready to start.`;
 }
 
 function StoryMenu({
   node,
-  mutationsEnabled,
   starting,
   onStartWork,
 }: {
   node: GraphNode;
-  mutationsEnabled: boolean;
   starting: boolean;
   onStartWork: () => void;
 }) {
-  const blockedReason = startWorkBlockedReason(node, mutationsEnabled);
+  const blockedReason = startWorkBlockedReason(node);
 
   async function copyId() {
     const id = `sc-${node.id}`;
@@ -171,14 +155,12 @@ function StoryMenu({
 
 function StoryNode({
   node,
-  mutationsEnabled,
   openInPlugin,
   starting,
   onOpen,
   onStartWork,
 }: {
   node: GraphNode;
-  mutationsEnabled: boolean;
   openInPlugin: boolean;
   starting: boolean;
   onOpen: () => void;
@@ -190,7 +172,7 @@ function StoryNode({
         <button
           type="button"
           className="absolute inset-0 rounded-lg"
-          aria-label={`View sc-${node.id}: ${node.title} in Shortcut Agent`}
+          aria-label={`View sc-${node.id}: ${node.title} in Ship Story`}
           onClick={onOpen}
         />
       ) : node.url ? (
@@ -220,7 +202,6 @@ function StoryNode({
           </span>
           <StoryMenu
             node={node}
-            mutationsEnabled={mutationsEnabled}
             starting={starting}
             onStartWork={onStartWork}
           />
@@ -447,7 +428,7 @@ function StartWorkDialog({
       <DialogContent aria-describedby="shortcut-agent-start-work-summary">
         <DialogHeader>
           <DialogDescription id="shortcut-agent-start-work-summary">
-            sc-{node?.id} · the new thread claims the Story itself
+            /ship-story {node?.id} --watch
           </DialogDescription>
           <DialogTitle>{node?.title ?? "Start work"}</DialogTitle>
         </DialogHeader>
@@ -772,10 +753,9 @@ function isExecutionSelection(value: unknown): value is ExecutionSelection {
     execution.providerId.length > 0 &&
     typeof execution.model === "string" &&
     execution.model.length > 0 &&
-    REASONING_LEVELS.includes(execution.reasoningLevel as (typeof REASONING_LEVELS)[number]) &&
+    typeof execution.reasoningLevel === "string" && execution.reasoningLevel.length > 0 &&
     (execution.serviceTier === undefined ||
-      execution.serviceTier === "default" ||
-      execution.serviceTier === "fast")
+      (typeof execution.serviceTier === "string" && execution.serviceTier.length > 0))
   );
 }
 
@@ -921,7 +901,6 @@ function isGraphResponse(value: unknown): value is GraphResponse {
     (graph.configuredEpicId === null ||
       (typeof graph.configuredEpicId === "number" &&
         Number.isSafeInteger(graph.configuredEpicId))) &&
-    typeof graph.mutationsEnabled === "boolean" &&
     typeof graph.generatedAt === "string"
   );
 }
@@ -1302,7 +1281,7 @@ function EpicGraph({ subPath }: { subPath: string }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate text-sm font-medium" title={data?.epic.name}>
-              {data?.epic.name ?? "Shortcut Agent"}
+              {data?.epic.name ?? "Ship Story"}
             </span>
             {data ? (
               <span className="shrink-0 font-mono text-xs text-muted-foreground">epic-{data.epic.id}</span>
@@ -1507,7 +1486,6 @@ function EpicGraph({ subPath }: { subPath: string }) {
                   <div className="h-full p-1">
                     <StoryNode
                       node={node}
-                      mutationsEnabled={data.mutationsEnabled}
                       openInPlugin={openStoriesInPlugin}
                       starting={startingStoryId === node.id}
                       onOpen={() => setSelectedStory(node)}
@@ -1548,7 +1526,7 @@ function EpicGraph({ subPath }: { subPath: string }) {
 export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "epic-graph",
-    title: "Shortcut Agent",
+    title: "Ship Story",
     icon: "Workflow",
     path: "epic",
     component: EpicGraph,

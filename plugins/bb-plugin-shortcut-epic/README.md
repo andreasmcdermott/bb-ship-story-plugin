@@ -1,197 +1,27 @@
-# Shortcut Agent for bb
+# Ship Story
 
-`bb-plugin-shortcut-epic` adds a full-page dependency graph for the Epic
-configured by `shortcut-agent`. It is a companion to the CLI, not a second
-Shortcut workflow implementation: the backend bundles the CLI's v4 client and
-story classification logic. The package and plugin ID remain `shortcut-epic`
-for compatibility with existing installations and saved settings.
+Open **Ship Story** in bb and select a Shortcut Epic. Arrows run from a prerequisite to the Story it blocks. Open a card for the description and recent comments. Completed Stories are hidden until you select **Completed**.
 
-The graph:
+On a ready Story, choose **Start work in bb**, select the execution settings and click **Start work**. The new project thread receives `/ship-story <story-id> --watch`. Install the `ship-story` skill for the agent you select. The plugin checks readiness again when you start. Launching a thread only reads Shortcut.
 
-- draws blocking relations from prerequisite to dependent, left to right
-- ring-highlights work in a Started state, including active work that later
-  becomes blocked
-- distinguishes ready, blocked, active, and other work
-- hides completed Stories by default, with a toggle to restore the faded history
-- provides zoom controls and a Fit action for large dependency graphs
-- identifies unresolved blockers outside the configured Epic
-- warns instead of hanging when pre-existing Shortcut data contains a cycle
-- refreshes every 60 seconds and on demand
+## Setup
 
-Story cards link to Shortcut, and each card has a `…` menu with **Start work in
-bb**, **Copy ID**, and **Open in Shortcut**. Start work does not touch the Story:
-it reads it and spawns a bb thread in the graph's project whose prompt carries
-the Story description plus the `start`, `complete`, and `release` commands, so
-the agent claims the work itself and the claim is attributed to that thread. It
-is offered only for Ready, unblocked Stories, and only while **Enable agent
-mutations** is on, since the agent needs those commands; otherwise the item is
-disabled and explains why. Everything else in the graph UI is read-only. Use the
-**Epic ID** control
-in the panel header to switch Epics. The selected ID is encoded in the panel URL,
-so each Epic can be bookmarked or opened independently. The last successfully
-opened Epic is remembered per bb project in the current browser; **Use default**
-clears that preference and returns to the `epic_id` from project config.
-
-## Install from this repository
-
-bb supports plugins in a repository subdirectory. From the repository root,
-install this plugin directly by path:
+Install the plugin from this repository:
 
 ```sh
 bb plugin install ./plugins/bb-plugin-shortcut-epic
 ```
 
-The root `.bb/plugins.json` also indexes the plugin, so this equivalent form is
-available:
+Set **Extensions → Plugins → Ship Story → Shortcut API token**, or provide `SHORTCUT_API_TOKEN` to the bb server. In the project checkout, use the existing `.shortcut-agent.json` or create one with the workspace slug and an optional default Epic:
 
-```sh
-bb plugin install path:. --plugin shortcut-epic
+```json
+{ "workspace": "acme", "epic_id": 42 }
 ```
 
-Both are path installs: bb registers the working directory in place. Use
-`bb plugin dev` during development so frontend saves rebuild and reload
-automatically.
+The panel remembers the selected Epic per project. Set **Default bb project** when opening the panel without project context and several projects have this file.
 
-BB 0.44 requires server imports to stay within the plugin directory. The
-checked-in `vendor/shortcut-cli/` is generated from the repository's `src/`.
-After changing shared CLI code, run `npm run sync:plugin` at the repository
-root before reloading the plugin. `npm run build` in the plugin also syncs it.
-Edit `src/` rather than the generated copy; the root tests check that they match.
+Enable **Allow agents to link dependencies** to give agents `ship_story_add_dependency` when planning work. The blocker is the prerequisite. The tool reuses existing links, checks for cycles inside an Epic, and requires an explicit override for cross-Epic links. Existing installations keep the same plugin ID, settings and browser preferences.
 
-Install the plugin from Git with the collection entry:
+## Development
 
-```sh
-bb plugin install \
-  git:https://github.com/andreasmcdermott/shortcut-agent-cli.git@main \
-  --plugin shortcut-epic
-```
-
-The explicit subdirectory form works without the collection manifest:
-
-```sh
-bb plugin install \
-  git:https://github.com/andreasmcdermott/shortcut-agent-cli.git@main \
-  --subdirectory plugins/bb-plugin-shortcut-epic
-```
-
-The checked-in `dist/` bundle lets Git installs load without installing this
-package's development dependencies.
-
-## Configure
-
-Open **Extensions → Plugins → Shortcut Agent** and set:
-
-- **Shortcut API token** — a v4 read/write token, required unless the bb server
-  process already has `SHORTCUT_API_TOKEN`; stored as a bb secret and never sent
-  to agents, the frontend, shell, or project files
-- **Default bb project** — optional; use it when several bb projects contain a
-  `.shortcut-agent.json`, or when an invocation has no project context
-- **Enable agent mutations** — defaults off; enables Story mutations through
-  both `bb shortcut-agent` and native agent tools. Read operations remain
-  available while disabled
-
-The secret setting is recommended for desktop bb. Exporting a token in an agent
-terminal does not retroactively add it to an already-running bb server process.
-
-The selected bb project must contain a valid `.shortcut-agent.json` generated by:
-
-```sh
-shortcut-agent init --epic 12345
-```
-
-`epic_id` is only the initial default. It may be omitted when every view uses an
-Epic ID selected in the panel. Workspace and workflow configuration still come
-from the project config. For token safety, the API origin does not: the plugin
-uses Shortcut's production API, or the bb server process's trusted
-`SHORTCUT_API_URL` override.
-
-The plugin first checks the project root and then performs a bounded nested
-lookup. A project with more than one config is intentionally rejected because
-there is no safe way to infer which Epic the panel should display. The ignored `.shortcut-agent.local.json` is not read by the server. Lifecycle
-commands derive a stable `bb:<thread-id>` identity from the invoking thread, or
-accept an explicit `--agent` / native-tool `agentId`. A plugin command invoked
-without thread context must supply `--agent` for operations that record agent
-events.
-
-If no default project is selected, the plugin auto-discovers all bb projects.
-Exactly one configured project is selected automatically; zero or multiple
-matches produce an actionable configuration message.
-
-## Agent and CLI usage
-
-The plugin registers one agent-discoverable bb command:
-
-```sh
-bb shortcut-agent context
-bb shortcut-agent show 319163
-bb shortcut-agent start 319163
-bb shortcut-agent complete 319163 --summary 'Implemented the change' \
-  --verification 'npm test'
-bb shortcut-agent dep add 319163 --blocked-by 319100
-```
-
-`complete` follows the project's `completion_mode`: Review by default, or Done
-for projects that explicitly opt into direct completion.
-
-Scope comes from the invoking thread's bb project and its
-`.shortcut-agent.json`; the optional default project is only a fallback. The
-command supports the standalone CLI's read and mutation workflows except
-`init`, `--config`, `--api-url`, and `--description-file`. Filesystem options
-require invoking-machine access, while API-origin overrides could redirect the
-server secret; run standalone `shortcut-agent init` and pass inline
-`--description` instead.
-
-The plugin also registers these native tools:
-
-- `shortcut_agent_context` and `shortcut_agent_show` (always selected)
-- `shortcut_agent_create`, `shortcut_agent_edit`, and
-  `shortcut_agent_add_dependency`
-- `shortcut_agent_start`, `shortcut_agent_complete`, and
-  `shortcut_agent_release`
-
-Mutation tools are selected only when **Enable agent mutations** is on, and all
-mutation handlers re-check that setting at execution time. Tool and command
-results contain normalized Shortcut data, never the token.
-
-The plugin bundles one skill, `agent-next-ready`, which appears in the
-composer's `/` menu as `/agent-next-ready`. It walks an agent through resolving
-the Epic, reading the queue with `bb shortcut-agent ready --epic ID`, claiming
-`stories[0]`, and implementing it. Because claiming is a mutation, the skill is
-selected only when **Enable agent mutations** is on.
-
-After changing settings, bb automatically retries a plugin waiting for
-configuration. Agent tool selection changes apply the next time an agent session
-starts or resumes. A manual reload is also available:
-
-```sh
-bb plugin reload shortcut-epic
-```
-
-## Develop
-
-```sh
-cd plugins/bb-plugin-shortcut-epic
-npm install --include=dev
-npm test
-npm run typecheck
-npm run build
-bb plugin install .
-bb plugin dev
-```
-
-The plugin is pinned to the SDK of the bb release that scaffolded it. After a
-bb upgrade, verify the pin before relying on newly added SDK surfaces:
-
-```sh
-bb plugin types --check
-```
-
-The distributable build contains:
-
-- `dist/server.js` and metadata — API/config discovery plus graph projection
-- `dist/app.js`, `dist/app.css`, and metadata — the bb nav panel
-
-Dependency layout is covered by `graph.spec.ts`, project-config/API projection
-by `server.spec.ts`, and nav-panel rendering plus refresh behavior by
-`app.spec.tsx`. The repository's CLI tests remain independent and continue to
-run with the root `npm test`.
+Run `npm ci`, `npm test`, `npm run typecheck` and `npm run build` in this directory. The build syncs the shared Shortcut client and dependency helpers from the repository. Reload a local path installation with `bb plugin reload shortcut-epic`.

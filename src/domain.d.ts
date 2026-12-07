@@ -31,3 +31,6 @@ export function classifyStories(
   done: ShortcutStory[];
   other: ShortcutStory[];
 };
+
+export function storyEpicId(story: ShortcutStory): number | undefined;
+export function isReady(story: ShortcutStory, states: StatesById): boolean;

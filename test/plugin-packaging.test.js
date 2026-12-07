@@ -5,8 +5,8 @@ import test from "node:test";
 const source = new URL("../src/", import.meta.url);
 const vendor = new URL("../plugins/bb-plugin-shortcut-epic/vendor/shortcut-cli/", import.meta.url);
 
-test("the plugin ships the current CLI source and declarations", async () => {
-  const files = (await readdir(source)).filter((name) => name.endsWith(".js") || name.endsWith(".d.ts")).sort();
+test("the plugin ships the shared Shortcut API modules only", async () => {
+  const files = ["client", "dependencies", "domain", "errors"].flatMap((name) => [name + ".js", name + ".d.ts"]).sort();
   assert.deepEqual((await readdir(vendor)).sort(), files);
   for (const name of files) {
     assert.equal(
