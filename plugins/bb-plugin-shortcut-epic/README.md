@@ -6,7 +6,13 @@ On a ready Story, choose **Start work in bb**, select the execution settings and
 
 ## Setup
 
-Install the plugin from this repository:
+Install Ship Story from GitHub using its bb plugin ID, `shortcut-epic`.
+
+```sh
+bb plugin install git:github.com/andreasmcdermott/bb-ship-story-plugin@main --plugin shortcut-epic
+```
+
+For local development, run this command from the repository root instead.
 
 ```sh
 bb plugin install ./plugins/bb-plugin-shortcut-epic

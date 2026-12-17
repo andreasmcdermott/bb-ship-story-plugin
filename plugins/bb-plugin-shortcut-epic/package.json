@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/andreasmcdermott/shortcut-agent-cli.git",
+    "url": "git+https://github.com/andreasmcdermott/bb-ship-story-plugin.git",
     "directory": "plugins/bb-plugin-shortcut-epic"
   },
   "engines": {

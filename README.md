@@ -1,4 +1,22 @@
-# shortcut-agent-cli
+# Ship Story for bb
+
+Ship Story shows which Stories in a [Shortcut](https://shortcut.com) Epic
+are ready to start and which are blocked. Follow the arrows from each
+prerequisite to the Stories it blocks, or open a card to read the description
+and recent comments.
+
+## Install the bb plugin
+
+```sh
+bb plugin install git:github.com/andreasmcdermott/bb-ship-story-plugin@main --plugin shortcut-epic
+```
+
+Follow the [setup guide](./plugins/bb-plugin-shortcut-epic/README.md#setup)
+to connect your Shortcut workspace. To start work from the graph, install
+the `ship-story` skill for your agent. Select a ready Story and choose
+**Start work in bb** to launch `/ship-story <story-id> --watch` in a new thread.
+
+## Companion CLI
 
 `shortcut-agent` is an agent-first command-line interface for coordinating work in
 [Shortcut](https://shortcut.com). It is inspired by
@@ -18,9 +36,7 @@ model the workflow an orchestrator and a group of coding agents need:
 The default output is stable JSON. Human-oriented output is available with
 `--human`.
 
-## Status
-
-This repository contains an initial, usable implementation of the core workflow:
+### CLI features
 
 - configuration and workspace discovery
 - create, show, edit, and Epic-scoped list
@@ -30,13 +46,12 @@ This repository contains an initial, usable implementation of the core workflow:
 - compact Epic context summaries
 - claim attribution and stale-claim reporting
 - configuration diagnostics
-- an optional Ship Story bb plugin for choosing ready Stories and recording prerequisites
 
 Shortcut REST API v4 is used throughout. Shortcut currently describes v4 as an
 alpha API, so all transport-specific behavior is isolated in `src/client.js` and
 tested independently from the CLI's normalized output.
 
-## Requirements and installation
+### CLI requirements and installation
 
 - Node.js 22 or newer
 - A Shortcut v4 read/write token (`sct_rw_...`)
@@ -72,10 +87,6 @@ Store the token in the environment; it is never written to project config:
 ```sh
 export SHORTCUT_API_TOKEN='sct_rw_...'
 ```
-
-## Ship Story bb plugin
-
-The [Ship Story plugin](./plugins/bb-plugin-shortcut-epic/README.md) shows the Epic dependency graph in bb. Select a ready Story to launch `/ship-story <id> --watch` in a new project thread. Agents can record blocking relationships through the plugin when dependency linking is enabled.
 
 ## Shortcut model
 
