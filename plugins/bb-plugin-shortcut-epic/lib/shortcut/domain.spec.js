@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
   assertNoCycle,
@@ -6,7 +6,7 @@ import {
   isReady,
   stateIndex,
   summarizeStory,
-} from "../src/domain.js";
+} from "./domain.js";
 
 const states = stateIndex([
   { id: 1, name: "Ready", type: "unstarted" },
@@ -51,7 +51,7 @@ test("normalizes dependency direction", () => {
   assert.deepEqual(summary.blocks, [3]);
 });
 
-test("normalizes duplicate direction independently of blocking", () => {
+test("ignores duplicate links when computing blockers", () => {
   const value = story(2, 1, {
     story_links: {
       entities: [
@@ -61,8 +61,7 @@ test("normalizes duplicate direction independently of blocking", () => {
     },
   });
   const summary = summarizeStory(value, states);
-  assert.deepEqual(summary.duplicates, [5]);
-  assert.deepEqual(summary.duplicated_by, [7]);
+  assert.deepEqual(summary.blocks, []);
   assert.deepEqual(summary.blocked_by, []);
   assert.deepEqual(summary.blocks, []);
 });

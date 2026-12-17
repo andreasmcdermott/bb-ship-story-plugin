@@ -30,4 +30,4 @@ Enable **Allow agents to link dependencies** to give agents `ship_story_add_depe
 
 ## Development
 
-Run `npm ci`, `npm test`, `npm run typecheck` and `npm run build` in this directory. The build syncs the shared Shortcut client and dependency helpers from the repository. Reload a local path installation with `bb plugin reload shortcut-epic`.
+Run `npm ci`, `npm test`, `npm run typecheck` and `npm run build` in this directory. Reload a local path installation with `bb plugin reload shortcut-epic`.

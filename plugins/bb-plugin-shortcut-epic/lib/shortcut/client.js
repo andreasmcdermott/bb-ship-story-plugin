@@ -10,9 +10,7 @@ const STORY_LIST_FIELDS = [
   "owners",
   "position",
   "blocked",
-  "blocker",
   "archived",
-  "story_type",
   "story_links",
   "updated_at",
 ].join(",");
@@ -41,19 +39,15 @@ function apiError(status, payload, method, url) {
     payload?.error ??
     payload?.errors?.[0]?.message ??
     `Shortcut API returned HTTP ${status}`;
-  let exitCode = 6;
   let code = "shortcut_api_error";
   if (status === 401 || status === 403) {
-    exitCode = 5;
     code = status === 401 ? "shortcut_authentication_error" : "shortcut_authorization_error";
   } else if (status === 404) {
     code = "shortcut_not_found";
   } else if (status === 409 || status === 422) {
-    exitCode = 4;
     code = "shortcut_conflict";
   }
   return new AppError(code, String(message), {
-    exitCode,
     details: { status, method, url, response: payload },
   });
 }
@@ -81,9 +75,7 @@ export class ShortcutClient {
 
   workspacePath(pathname) {
     if (!this.workspace) {
-      throw new AppError("invalid_configuration", "Shortcut workspace is required", {
-        exitCode: 3,
-      });
+      throw new AppError("invalid_configuration", "Shortcut workspace is required");
     }
     return `/api/v4/${encodeURIComponent(this.workspace)}${pathname}`;
   }
@@ -128,7 +120,6 @@ export class ShortcutClient {
           method === "GET" ? "shortcut_network_error" : "ambiguous_mutation",
           `Shortcut request failed: ${error.message}`,
           {
-            exitCode: 6,
             details: { method, url: url.toString() },
             cause: error,
           },
@@ -181,10 +172,6 @@ export class ShortcutClient {
     return entities;
   }
 
-  async whoami() {
-    return unwrapEntity(await this.request("GET", "/api/v4/whoami"));
-  }
-
   async listWorkflowStates() {
     return this.listAll(this.workspacePath("/workflow-states"));
   }
@@ -195,39 +182,17 @@ export class ShortcutClient {
     );
   }
 
-  async getTeam(id) {
-    return unwrapEntity(
-      await this.request("GET", this.workspacePath(`/teams/${id}`)),
-    );
-  }
-
-  async listEpicStories(epicId, { fields } = {}) {
+  async listEpicStories(epicId) {
     return this.listAll(this.workspacePath(`/epics/${epicId}/stories`), {
-      fields: fields ?? STORY_LIST_FIELDS,
+      fields: STORY_LIST_FIELDS,
       order_by: "position",
       order_dir: "asc",
     });
   }
 
-  async getStory(id, { fields } = {}) {
+  async getStory(id) {
     return unwrapEntity(
-      await this.request("GET", this.workspacePath(`/stories/${id}`), {
-        query: { fields },
-      }),
-    );
-  }
-
-  async createStory(body) {
-    return unwrapEntity(
-      await this.request("POST", this.workspacePath("/stories"), { body }),
-    );
-  }
-
-  async updateStory(id, body) {
-    return unwrapEntity(
-      await this.request("PATCH", this.workspacePath(`/stories/${id}`), {
-        body,
-      }),
+      await this.request("GET", this.workspacePath(`/stories/${id}`)),
     );
   }
 
@@ -238,24 +203,10 @@ export class ShortcutClient {
     });
   }
 
-  async createStoryComment(id, body) {
-    return unwrapEntity(
-      await this.request(
-        "POST",
-        this.workspacePath(`/stories/${id}/comments`),
-        { body },
-      ),
-    );
-  }
-
   async createStoryLink(body) {
     return unwrapEntity(
       await this.request("POST", this.workspacePath("/story-links"), { body }),
     );
-  }
-
-  async deleteStoryLink(id) {
-    await this.request("DELETE", this.workspacePath(`/story-links/${id}`));
   }
 
   async storyLinks(story) {

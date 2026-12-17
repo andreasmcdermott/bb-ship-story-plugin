@@ -1,6 +1,6 @@
 import { conflictError } from "./errors.js";
 
-export function nestedEntities(value) {
+function nestedEntities(value) {
   if (Array.isArray(value)) return value;
   if (value && Array.isArray(value.entities)) return value.entities;
   return [];
@@ -20,11 +20,11 @@ export function storyEpicId(story) {
   return value === null || value === undefined ? undefined : Number(value);
 }
 
-export function owners(story) {
+function owners(story) {
   return nestedEntities(story.owners);
 }
 
-export function storyLinks(story) {
+function storyLinks(story) {
   return nestedEntities(story.story_links);
 }
 
@@ -37,33 +37,29 @@ export function linkEndpoints(link) {
   };
 }
 
-export function isReady(story, statesById, { includeAssigned = false } = {}) {
+export function isReady(story, statesById) {
   const state = storyState(story, statesById);
   return (
     !story.archived &&
     (state.type === "backlog" || state.type === "unstarted") &&
     story.blocked !== true &&
-    (includeAssigned || owners(story).length === 0)
+    owners(story).length === 0
   );
 }
 
-export function summarizeStory(story, statesById, { includeDescription = false } = {}) {
+export function summarizeStory(story, statesById) {
   const state = storyState(story, statesById);
   const links = storyLinks(story).map(linkEndpoints);
-  const summary = {
+  return {
     id: Number(story.id),
     title: story.name,
     app_url: story.app_url,
-    epic_id: storyEpicId(story),
     state: {
       id: Number(state.id),
       name: state.name,
       type: state.type,
     },
-    story_type: story.story_type,
-    archived: Boolean(story.archived),
     blocked: Boolean(story.blocked),
-    blocker: Boolean(story.blocker),
     owners: owners(story).map((owner) => ({
       id: owner.id,
       name: owner.name,
@@ -75,28 +71,11 @@ export function summarizeStory(story, statesById, { includeDescription = false }
     blocks: links
       .filter((link) => link.verb === "blocks" && link.subjectId === Number(story.id))
       .map((link) => link.objectId),
-    duplicates: links
-      .filter(
-        (link) => link.verb === "duplicates" && link.subjectId === Number(story.id),
-      )
-      .map((link) => link.objectId),
-    duplicated_by: links
-      .filter(
-        (link) => link.verb === "duplicates" && link.objectId === Number(story.id),
-      )
-      .map((link) => link.subjectId),
-    related_to: links
-      .filter((link) => link.verb === "relates to")
-      .map((link) =>
-        link.subjectId === Number(story.id) ? link.objectId : link.subjectId,
-      ),
     updated_at: story.updated_at,
   };
-  if (includeDescription) summary.description = story.description ?? "";
-  return summary;
 }
 
-export function sortStories(stories) {
+function sortStories(stories) {
   return [...stories].sort((left, right) => {
     const leftPosition = Number.isFinite(Number(left.position))
       ? Number(left.position)
@@ -108,28 +87,17 @@ export function sortStories(stories) {
   });
 }
 
-export function classifyStories(stories, statesById, options = {}) {
+export function classifyStories(stories, statesById) {
   const result = { ready: [], active: [], blocked: [], done: [], other: [] };
   for (const story of sortStories(stories)) {
     const state = storyState(story, statesById);
     if (state.type === "done") result.done.push(story);
     else if (story.blocked === true) result.blocked.push(story);
-    else if (isReady(story, statesById, options)) result.ready.push(story);
+    else if (isReady(story, statesById)) result.ready.push(story);
     else if (state.type === "started") result.active.push(story);
     else result.other.push(story);
   }
   return result;
-}
-
-export function assertSameEpic(story, epicId) {
-  const actual = storyEpicId(story);
-  if (actual !== Number(epicId)) {
-    throw conflictError(
-      "story_outside_epic",
-      `Story ${story.id} does not belong to Epic ${epicId}`,
-      { story_id: Number(story.id), expected_epic_id: Number(epicId), actual_epic_id: actual },
-    );
-  }
 }
 
 export function assertNoCycle(stories, subjectId, objectId) {

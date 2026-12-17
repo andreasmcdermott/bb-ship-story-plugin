@@ -65,7 +65,7 @@ export async function readProjectConfig(
     };
   } catch {
     // A bb project normally points at the repository root. Fall back to a
-    // bounded recursive lookup so a monorepo can still contain one CLI scope.
+    // bounded lookup for a nested project config in a monorepo.
   }
 
   let matches: string[] = [];

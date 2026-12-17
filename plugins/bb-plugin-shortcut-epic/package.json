@@ -27,7 +27,6 @@
     "dist"
   ],
   "scripts": {
-    "prebuild": "node ../../scripts/sync-plugin-cli.js",
     "build": "bb plugin build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

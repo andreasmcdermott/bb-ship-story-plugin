@@ -1,11 +1,11 @@
-import { addDependency } from "./vendor/shortcut-cli/dependencies.js";
+import { addDependency } from "./lib/shortcut/dependencies.js";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
   ShortcutClient,
   unwrapEntities,
   unwrapEntity,
-} from "./vendor/shortcut-cli/client.js";
+} from "./lib/shortcut/client.js";
 import {
   classifyStories,
   isReady,
@@ -13,7 +13,7 @@ import {
   stateIndex,
   storyState,
   summarizeStory,
-} from "./vendor/shortcut-cli/domain.js";
+} from "./lib/shortcut/domain.js";
 import type { GraphEdge, GraphNode, NodeStatus } from "./graph.js";
 import {
   CONFIG_FILENAME,

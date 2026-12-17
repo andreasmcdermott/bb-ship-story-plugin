@@ -1,7 +1,7 @@
 import { assertNoCycle, linkEndpoints, storyEpicId } from "./domain.js";
 import { conflictError } from "./errors.js";
 
-export async function dependencyStories(client, spec, allowCrossEpic) {
+async function dependencyStories(client, spec, allowCrossEpic) {
   const [subject, object] = await Promise.all([
     client.getStory(spec.subjectId),
     client.getStory(spec.objectId),
@@ -12,7 +12,7 @@ export async function dependencyStories(client, spec, allowCrossEpic) {
   if (crossEpic && !allowCrossEpic) {
     throw conflictError(
       "cross_epic_dependency",
-      "Cross-Epic dependencies require explicit permission (--allow-cross-epic)",
+      "Cross-Epic dependencies require allowCrossEpic to be true",
       { subject_epic_id: subjectEpic, object_epic_id: objectEpic },
     );
   }
@@ -34,8 +34,6 @@ export async function addDependency(client, spec, allowCrossEpic = false) {
     );
   if (existingLinks.length) {
     return {
-      ok: true,
-      command: "dep add",
       link: existingLinks[0],
       unchanged: true,
       warnings: crossEpic
@@ -64,8 +62,6 @@ export async function addDependency(client, spec, allowCrossEpic = false) {
     verb: spec.verb,
   });
   return {
-    ok: true,
-    command: "dep add",
     link: linkEndpoints(link),
     warnings: crossEpic
       ? ["Cross-Epic graph cycle safety could not be proven"]

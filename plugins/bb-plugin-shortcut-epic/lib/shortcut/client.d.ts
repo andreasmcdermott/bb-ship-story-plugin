@@ -56,6 +56,9 @@ export interface ShortcutClientOptions {
   workspace?: string;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  sleeper?: (milliseconds: number) => Promise<void>;
+  maxRetries?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -69,15 +72,15 @@ export class ShortcutClient {
     pathname: string,
     options?: { query?: Record<string, unknown>; body?: unknown },
   ): Promise<unknown>;
-  whoami(): Promise<{
-    id?: string;
-    member?: { id?: string };
-    [key: string]: unknown;
-  }>;
   listWorkflowStates(): Promise<ShortcutWorkflowState[]>;
   getEpic(id: number | string): Promise<ShortcutEpic>;
-  listEpicStories(epicId: number | string, options?: { fields?: string }): Promise<ShortcutStory[]>;
+  listEpicStories(epicId: number | string): Promise<ShortcutStory[]>;
   getStory(id: number): Promise<ShortcutStory>;
   listStoryComments(id: number): Promise<Array<{ id: number; author?: unknown; text?: string; created_at?: string }>>;
-  storyLinks(story: ShortcutStory | number | string): Promise<ShortcutStoryLink[]>;
+  createStoryLink(body: {
+    subject_story_id: number;
+    object_story_id: number;
+    verb: "blocks";
+  }): Promise<ShortcutStoryLink>;
+  storyLinks(story: ShortcutStory): Promise<ShortcutStoryLink[]>;
 }

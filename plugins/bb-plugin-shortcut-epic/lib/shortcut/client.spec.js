@@ -1,8 +1,8 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
-import { ShortcutClient } from "../src/client.js";
+import { ShortcutClient } from "./client.js";
 
 async function server(handler) {
   const instance = http.createServer(handler);
@@ -30,7 +30,7 @@ test("unwraps v4 envelopes and follows cursor pagination", async (t) => {
       response.end(JSON.stringify({ entities: [{ id: 2 }] }));
     }
   });
-  t.after(() => mock.instance.close());
+  t.onTestFinished(() => mock.instance.close());
   const client = new ShortcutClient({
     token: "token",
     workspace: "acme",
@@ -41,14 +41,14 @@ test("unwraps v4 envelopes and follows cursor pagination", async (t) => {
   assert.match(requests[1], /cursor=two/);
 });
 
-test("Epic Story lists request the compact agent field set", async (t) => {
+test("Epic Story lists request the compact graph field set", async (t) => {
   let requestUrl;
   const mock = await server((request, response) => {
     requestUrl = request.url;
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify({ entities: [] }));
   });
-  t.after(() => mock.instance.close());
+  t.onTestFinished(() => mock.instance.close());
   const client = new ShortcutClient({
     token: "token",
     workspace: "acme",
@@ -70,16 +70,16 @@ test("retries a rate-limited request", async (t) => {
       response.setHeader("retry-after", "0");
       response.end(JSON.stringify({ message: "slow down" }));
     } else {
-      response.end(JSON.stringify({ entity: { id: "me" } }));
+      response.end(JSON.stringify({ entity: { id: 7 } }));
     }
   });
-  t.after(() => mock.instance.close());
+  t.onTestFinished(() => mock.instance.close());
   const client = new ShortcutClient({
     token: "token",
     workspace: "acme",
     baseUrl: mock.url,
     sleeper: async () => {},
   });
-  assert.deepEqual(await client.whoami(), { id: "me" });
+  assert.deepEqual(await client.getStory(7), { id: 7 });
   assert.equal(attempts, 2);
 });

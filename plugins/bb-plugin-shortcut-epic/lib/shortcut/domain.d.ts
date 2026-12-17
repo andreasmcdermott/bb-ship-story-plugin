@@ -1,5 +1,6 @@
 import type {
   ShortcutStory,
+  ShortcutStoryLink,
   ShortcutWorkflowState,
 } from "./client.js";
 
@@ -34,3 +35,10 @@ export function classifyStories(
 
 export function storyEpicId(story: ShortcutStory): number | undefined;
 export function isReady(story: ShortcutStory, states: StatesById): boolean;
+export function assertNoCycle(stories: ShortcutStory[], subjectId: number, objectId: number): void;
+export function linkEndpoints(link: ShortcutStoryLink): {
+  id: number;
+  subjectId: number;
+  objectId: number;
+  verb?: string;
+};
