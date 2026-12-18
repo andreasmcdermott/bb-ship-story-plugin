@@ -97,6 +97,7 @@ const ownedEpicSchema = z
   .object({
     id: z.number().int().positive(),
     name: z.string(),
+    started: z.boolean(),
     url: z.string().nullable(),
   })
   .strict();
@@ -294,6 +295,7 @@ export default async function plugin(bb: BbPluginApi) {
         name?: string;
         app_url?: string;
         archived?: boolean;
+        started?: boolean;
         completed?: boolean;
         owner_ids?: Array<number | string>;
         owners?: { entities?: Array<{ id: number | string }> };
@@ -317,6 +319,7 @@ export default async function plugin(bb: BbPluginApi) {
         .map((epic) => ({
           id: Number(epic.id),
           name: epic.name ?? `Epic ${epic.id}`,
+          started: epic.started === true,
           url: epic.app_url ?? null,
         }))
         .filter((epic) => Number.isSafeInteger(epic.id) && epic.id > 0)

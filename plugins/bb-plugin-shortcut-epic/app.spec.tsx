@@ -137,10 +137,11 @@ describe("Ship Story nav panel", () => {
         rpc: {
           listOwnedEpics: () => ({
             epics: [
-              { id: 42, name: "Ship agent workflow", url: graph.epic.url },
+              { id: 42, name: "Ship agent workflow", started: false, url: graph.epic.url },
               {
                 id: 84,
                 name: "Second agent workflow",
+                started: true,
                 url: "https://app.shortcut.com/acme/epic/84",
               },
             ],
@@ -195,7 +196,10 @@ describe("Ship Story nav panel", () => {
     expect((epicInput as HTMLInputElement).value).toBe("42");
 
     const ownedEpicSelect = slot.getByRole("combobox", { name: "Owned Epic" });
-    expect(slot.getByRole("option", { name: "Second agent workflow (epic-84)" })).toBeTruthy();
+    const groups = ownedEpicSelect.querySelectorAll("optgroup");
+    expect(Array.from(groups, (group) => group.label)).toEqual(["Started", "Unstarted"]);
+    expect(groups[0]?.textContent).toBe("Second agent workflow (epic-84)");
+    expect(groups[1]?.textContent).toBe("Ship agent workflow (epic-42)");
     fireEvent.change(ownedEpicSelect, { target: { value: "84" } });
     expect(slot.inspection.navigateCalls).toContainEqual({
       method: "toPluginPanel",
@@ -571,10 +575,11 @@ describe("Ship Story nav panel", () => {
     const app = await loadPluginApp(() => import("./app.js"));
     type PanelProps = ComponentProps<(typeof app.navPanels)[number]["component"]>;
     const ownedEpics = [
-      { id: 42, name: "Ship agent workflow", url: graph.epic.url },
+      { id: 42, name: "Ship agent workflow", started: false, url: graph.epic.url },
       {
         id: 84,
         name: "Second agent workflow",
+        started: true,
         url: "https://app.shortcut.com/acme/epic/84",
       },
     ];

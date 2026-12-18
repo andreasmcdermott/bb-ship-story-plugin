@@ -789,6 +789,7 @@ function isOwnedEpic(value: unknown): value is OwnedEpic {
     Number.isSafeInteger(epic.id) &&
     Number(epic.id) > 0 &&
     typeof epic.name === "string" &&
+    typeof epic.started === "boolean" &&
     (epic.url === null || typeof epic.url === "string")
   );
 }
@@ -996,14 +997,23 @@ function EpicPicker({
               {ownedEpicsLoading
                 ? "Loading owned Epics…"
                 : ownedEpics.length === 0
-                  ? "No active owned Epics"
-                  : "Choose an active Epic…"}
+                  ? "No open Epics owned by you"
+                  : "Choose an Epic…"}
             </option>
-            {ownedEpics.map((epic) => (
-              <option key={epic.id} value={epic.id}>
-                {epic.name} (epic-{epic.id})
-              </option>
-            ))}
+            {[true, false].map((started) => {
+              const epics = ownedEpics.filter((epic) => epic.started === started);
+              if (!epics.length) return null;
+              const label = started ? "Started" : "Unstarted";
+              return (
+                <optgroup key={label} label={label}>
+                  {epics.map((epic) => (
+                    <option key={epic.id} value={epic.id}>
+                      {epic.name} (epic-{epic.id})
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
         <form className="flex items-center gap-2" onSubmit={onSubmit}>

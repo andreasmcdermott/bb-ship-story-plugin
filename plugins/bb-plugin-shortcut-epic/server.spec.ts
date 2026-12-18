@@ -240,16 +240,19 @@ describe("Ship Story plugin backend", () => {
         {
           id: 7,
           name: "Alpha launch",
+          started: true,
           url: "https://app.shortcut.com/acme/epic/7",
         },
         {
           id: 6,
           name: "Future launch",
+          started: false,
           url: null,
         },
         {
           id: 9,
           name: "Zebra launch",
+          started: true,
           url: "https://app.shortcut.com/acme/epic/9",
         },
       ],
