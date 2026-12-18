@@ -141,7 +141,7 @@ describe("Ship Story plugin backend", () => {
     await harness.lifecycle.dispose();
   });
 
-  it("lists only started, incomplete, non-archived Epics owned by the current user", async () => {
+  it("lists started and unstarted owned Epics while excluding completed and archived Epics", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/member")) {
@@ -241,6 +241,11 @@ describe("Ship Story plugin backend", () => {
           id: 7,
           name: "Alpha launch",
           url: "https://app.shortcut.com/acme/epic/7",
+        },
+        {
+          id: 6,
+          name: "Future launch",
+          url: null,
         },
         {
           id: 9,
