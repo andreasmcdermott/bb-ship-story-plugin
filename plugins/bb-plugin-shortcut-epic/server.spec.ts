@@ -22,6 +22,9 @@ describe("Ship Story plugin backend", () => {
         return json({
           entity: {
             id: 84,
+            started: true,
+            completed: true,
+            owner_ids: [],
             name: "Second agent workflow",
             app_url: "https://app.shortcut.com/acme/epic/84",
           },
@@ -34,6 +37,8 @@ describe("Ship Story plugin backend", () => {
         return json({
           entity: {
             id: 42,
+            started: false,
+            completed: false,
             name: "Ship agent workflow",
             app_url: "https://app.shortcut.com/acme/epic/42",
           },
@@ -136,7 +141,7 @@ describe("Ship Story plugin backend", () => {
     await harness.lifecycle.dispose();
   });
 
-  it("lists current-user owned Epics and excludes completed or archived Epics", async () => {
+  it("lists only started, incomplete, non-archived Epics owned by the current user", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/member")) {
@@ -150,6 +155,7 @@ describe("Ship Story plugin backend", () => {
               name: "Zebra launch",
               app_url: "https://app.shortcut.com/acme/epic/9",
               archived: false,
+              started: true,
               completed: false,
               owner_ids: ["member-1"],
             },
@@ -158,6 +164,15 @@ describe("Ship Story plugin backend", () => {
               name: "Alpha launch",
               app_url: "https://app.shortcut.com/acme/epic/7",
               archived: false,
+              started: true,
+              completed: false,
+              owner_ids: ["member-1"],
+            },
+            {
+              id: 6,
+              name: "Future launch",
+              archived: false,
+              started: false,
               completed: false,
               owner_ids: ["member-1"],
             },
@@ -165,6 +180,7 @@ describe("Ship Story plugin backend", () => {
               id: 5,
               name: "Finished launch",
               archived: false,
+              started: true,
               completed: true,
               owner_ids: ["member-1"],
             },
@@ -172,6 +188,7 @@ describe("Ship Story plugin backend", () => {
               id: 4,
               name: "Archived launch",
               archived: true,
+              started: true,
               completed: false,
               owner_ids: ["member-1"],
             },
@@ -179,6 +196,7 @@ describe("Ship Story plugin backend", () => {
               id: 3,
               name: "Someone else's launch",
               archived: false,
+              started: true,
               completed: false,
               owner_ids: ["member-2"],
             },

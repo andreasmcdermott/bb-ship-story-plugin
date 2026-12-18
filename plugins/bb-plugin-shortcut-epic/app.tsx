@@ -779,7 +779,7 @@ function rememberExecution(projectId: string | null, execution: ExecutionSelecti
 }
 
 function ownedEpicsCacheKey(projectId: string | null) {
-  return `shortcut-agent:owned-epics:${projectId ?? "default"}`;
+  return `shortcut-agent:started-owned-epics:${projectId ?? "default"}`;
 }
 
 function isOwnedEpic(value: unknown): value is OwnedEpic {

@@ -294,6 +294,7 @@ export default async function plugin(bb: BbPluginApi) {
         name?: string;
         app_url?: string;
         archived?: boolean;
+        started?: boolean;
         completed?: boolean;
         owner_ids?: Array<number | string>;
         owners?: { entities?: Array<{ id: number | string }> };
@@ -309,6 +310,7 @@ export default async function plugin(bb: BbPluginApi) {
           const owners = epic.owners?.entities ?? [];
           return (
             !epic.archived &&
+            epic.started === true &&
             !epic.completed &&
             (ownerIds.some((ownerId) => String(ownerId) === memberId) ||
               owners.some((owner) => String(owner.id) === memberId))
